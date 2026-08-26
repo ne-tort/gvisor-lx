@@ -541,6 +541,22 @@ func NewProtocol(s *stack.Stack) stack.TransportProtocol {
 	return newProtocol(s, ccReno, nil)
 }
 
+// MaxLocalTCPProcessors caps TCP dispatcher goroutines for TUN/dial local stacks.
+// Full GOMAXPROCS (often 16–32 on desktops) multiplies orphan-stack leak damage.
+const MaxLocalTCPProcessors = 8
+
+// NewProtocolLocal is like NewProtocol but caps processor count for local proxy stacks.
+func NewProtocolLocal(s *stack.Stack) stack.TransportProtocol {
+	n := runtime.GOMAXPROCS(0)
+	if n > MaxLocalTCPProcessors {
+		n = MaxLocalTCPProcessors
+	}
+	if n < 1 {
+		n = 1
+	}
+	return newProtocolWithProcessors(s, ccReno, nil, n)
+}
+
 // NewProtocolProbe returns a TCP transport protocol with Reno congestion
 // control and the given probe.
 //
@@ -562,6 +578,10 @@ func NewProtocolCUBIC(s *stack.Stack) stack.TransportProtocol {
 }
 
 func newProtocol(s *stack.Stack, cc string, probe TCPProbeFunc) stack.TransportProtocol {
+	return newProtocolWithProcessors(s, cc, probe, runtime.GOMAXPROCS(0))
+}
+
+func newProtocolWithProcessors(s *stack.Stack, cc string, probe TCPProbeFunc, nProcessors int) stack.TransportProtocol {
 	rng := s.SecureRNG()
 	var seqnumSecret [16]byte
 	var tsOffsetSecret [16]byte
@@ -570,6 +590,9 @@ func newProtocol(s *stack.Stack, cc string, probe TCPProbeFunc) stack.TransportP
 	}
 	if n, err := rng.Reader.Read(tsOffsetSecret[:]); err != nil || n != len(tsOffsetSecret) {
 		panic(fmt.Sprintf("Read() failed: %v", err))
+	}
+	if nProcessors < 1 {
+		nProcessors = 1
 	}
 	p := protocol{
 		stack: s,
@@ -599,7 +622,7 @@ func newProtocol(s *stack.Stack, cc string, probe TCPProbeFunc) stack.TransportP
 		tsOffsetSecret:             tsOffsetSecret,
 		probe:                      probe,
 	}
-	p.dispatcher.init(s.InsecureRNG(), runtime.GOMAXPROCS(0))
+	p.dispatcher.init(s.InsecureRNG(), nProcessors)
 	return &p
 }
 

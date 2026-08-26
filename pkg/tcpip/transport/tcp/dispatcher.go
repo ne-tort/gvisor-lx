@@ -389,6 +389,10 @@ type dispatcher struct {
 	paused bool
 	// +checklocks:mu
 	closed bool
+	// +checklocks:mu
+	// running is true while processor goroutines from startLocked are active.
+	// Prevents Restore()/start() from spawning a second set (orphan leak).
+	running bool
 }
 
 // init initializes a dispatcher and starts the main loop for all the processors
@@ -408,9 +412,10 @@ func (d *dispatcher) init(rng *rand.Rand, nProcessors int) {
 
 // +checklocks:d.mu
 func (d *dispatcher) startLocked() {
-	if d.closed {
+	if d.closed || d.running {
 		return
 	}
+	d.running = true
 	for i := range d.processors {
 		p := &d.processors[i]
 		p.sleeper.AddWaker(&p.newEndpointWaker)
@@ -446,6 +451,9 @@ func (d *dispatcher) close() {
 // wait waits for all processor goroutines to end.
 func (d *dispatcher) wait() {
 	d.wg.Wait()
+	d.mu.Lock()
+	d.running = false
+	d.mu.Unlock()
 }
 
 // queuePacket queues an incoming packet to the matching tcp endpoint and
